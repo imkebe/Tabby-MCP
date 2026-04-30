@@ -42,6 +42,7 @@ export class McpService {
         private logger: McpLoggerService
     ) {
         this.initializeServer();
+        this.registerShutdownHooks();
     }
 
     /**
@@ -51,6 +52,36 @@ export class McpService {
         // Configure Express - servers are created per-session now
         this.configureExpress();
         this.logger.info('MCP Service initialized (Streamable HTTP + Legacy SSE) - per-session servers');
+    }
+
+    /**
+     * Ensure server is closed when Tabby/plugin process shuts down.
+     * This prevents stale listeners from keeping the configured MCP port occupied.
+     */
+    private registerShutdownHooks(): void {
+        const shutdown = (reason: string) => {
+            if (!this.isRunning) {
+                return;
+            }
+
+            this.logger.info(`Shutdown hook triggered (${reason}) - stopping MCP server`);
+            this.stopServer().catch(err => {
+                this.logger.error(`Failed to stop MCP server during ${reason}:`, err);
+            });
+        };
+
+        // Renderer lifecycle (window reload/close)
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('beforeunload', () => shutdown('beforeunload'));
+            window.addEventListener('unload', () => shutdown('unload'));
+        }
+
+        // Node/Electron process lifecycle
+        if (typeof process !== 'undefined' && typeof process.on === 'function') {
+            process.on('beforeExit', () => shutdown('beforeExit'));
+            process.on('SIGINT', () => shutdown('SIGINT'));
+            process.on('SIGTERM', () => shutdown('SIGTERM'));
+        }
     }
 
     /**
